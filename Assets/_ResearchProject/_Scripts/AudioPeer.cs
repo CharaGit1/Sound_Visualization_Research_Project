@@ -4,7 +4,7 @@ using UnityEngine;
 public class AudioPeer : MonoBehaviour
 {
     AudioSource _audioSource;
-    public float[] _samples = new float[512];
+    public static float[] _samples = new float[512];
 
     // Start is called once before the first execution of Update after the MonoBehaviour is created
     void Start()
@@ -22,3 +22,4 @@ public class AudioPeer : MonoBehaviour
         _audioSource.GetSpectrumData(_samples, 0, FFTWindow.Blackman);
     }
 }
+  
