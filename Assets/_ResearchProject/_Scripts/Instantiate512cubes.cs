@@ -2,17 +2,33 @@ using UnityEngine;
 
 public class Instantiate : MonoBehaviour
 {
+    public enum VisMode { MultiStem, SingleMix }
+
+    [Header("Layout")]
     public int _rows = 16;
     public int _columns = 32;          // must be divisible by 4
     public GameObject _sampleCubePrefab;
-    public AudioPeer[] _stems = new AudioPeer[4];
-    public float _maxScale = 300f;
     public float _radius = 100f;
     [Range(0.1f, 1f)] public float _fill = 0.9f;
 
+    [Header("Audio")]
+    public AudioPeer[] _stems = new AudioPeer[4];
+    public AudioPeer _original;        // the full track
+
+    [Header("Response")]
+    public float _maxScale = 300f;
     public float _minFreq = 40f;
     public float _maxFreq = 8000f;
     public float _highBoost = 4f;
+    public float _attack = 20f;    // how fast bars rise
+    public float _release = 5f;    // how fast bars fall
+    float[] _smooth;
+
+    [Header("Mode and colour")]
+    public VisMode _mode = VisMode.MultiStem;
+    public Color[] _stemColors = { Color.red, Color.cyan, Color.yellow, Color.magenta };
+    public Color _singleColor = Color.white;
+    public KeyCode _toggleKey = KeyCode.M;
 
     int[] _binStart;
     int[] _binEnd;
@@ -20,26 +36,38 @@ public class Instantiate : MonoBehaviour
     int[] _stemOf;
 
     GameObject[] _sampleCube;
+    Renderer[] _renderers;
     Vector3[] _dir;
     float[] _widthX;
     float _depth;
+
+    AudioSource _origSource;
+    AudioSource[] _stemSources;
+    VisMode _appliedMode;
 
     void Start()
     {
         if (_columns % 4 != 0)
             Debug.LogWarning("_columns should be divisible by 4 so the stems get equal quarters.");
 
+        _origSource = _original.GetComponent<AudioSource>();
+        _stemSources = new AudioSource[_stems.Length];
+        for (int k = 0; k < _stems.Length; k++)
+            _stemSources[k] = _stems[k].GetComponent<AudioSource>();
+
         int count = _rows * _columns;
         int colsPerStem = _columns / 4;
         int perStem = _rows * colsPerStem;
 
         _sampleCube = new GameObject[count];
+        _renderers = new Renderer[count];
         _dir = new Vector3[count];
         _widthX = new float[count];
         _binStart = new int[count];
         _binEnd = new int[count];
         _gain = new float[count];
         _stemOf = new int[count];
+        _smooth = new float[count];
 
         float binHz = (AudioSettings.outputSampleRate / 2f) / 512f;
         float dTheta = 2f * Mathf.PI / _columns;
@@ -55,7 +83,7 @@ public class Instantiate : MonoBehaviour
             int stem = Mathf.Min(col / colsPerStem, 3);
             int j = row * colsPerStem + (col % colsPerStem);
 
-            // frequency band for that index (same log scale as before)
+            // frequency band for that index (log scale)
             float t0 = j / (float)perStem;
             float t1 = (j + 1) / (float)perStem;
             float f0 = _minFreq * Mathf.Pow(_maxFreq / _minFreq, t0);
@@ -67,7 +95,7 @@ public class Instantiate : MonoBehaviour
             _gain[i] = Mathf.Lerp(1f, _highBoost, t0);
 
             // dome position
-            float elev = (row + 0.5f) * dElev;
+            float elev = (row + 0.5f) * dElev;     // 0 = rim, 90° = top
             float theta = col * dTheta;
 
             Vector3 dir = new Vector3(
@@ -88,25 +116,77 @@ public class Instantiate : MonoBehaviour
 
             cube.name = "SampleCube" + i;
             _sampleCube[i] = cube;
+            _renderers[i] = cube.GetComponentInChildren<Renderer>();
             _dir[i] = dir;
             _widthX[i] = _radius * Mathf.Cos(elev) * dTheta * _fill;
+        }
+
+        ApplyColors();
+        ApplyAudio(false);
+    }
+
+    void ApplyColors()
+    {
+        for (int i = 0; i < _renderers.Length; i++)
+        {
+            if (_renderers[i] == null) continue;
+            Color c = _mode == VisMode.MultiStem
+                ? _stemColors[_stemOf[i] % _stemColors.Length]
+                : _singleColor;
+            _renderers[i].material.color = c;
+        }
+        _appliedMode = _mode;
+    }
+
+    void ApplyAudio(bool keepTime)
+    {
+        // carry the playback position over so the song continues where it was
+        float t = 0f;
+        if (keepTime)
+            t = _mode == VisMode.MultiStem ? _origSource.time : _stemSources[0].time;
+
+        if (_mode == VisMode.MultiStem)
+        {
+            _origSource.Pause();
+            foreach (var s in _stemSources) { s.time = t; s.Play(); }
+        }
+        else
+        {
+            foreach (var s in _stemSources) s.Pause();
+            _origSource.time = t;
+            _origSource.Play();
         }
     }
 
     void Update()
     {
+        if (Input.GetKeyDown(_toggleKey))
+            _mode = _mode == VisMode.MultiStem ? VisMode.SingleMix : VisMode.MultiStem;
+
+        if (_mode != _appliedMode)
+        {
+            ApplyAudio(true);
+            ApplyColors();
+        }
+
         for (int i = 0; i < _sampleCube.Length; i++)
         {
-            float[] spectrum = _stems[_stemOf[i]]._samples;
+            float[] spectrum = _mode == VisMode.MultiStem
+                ? _stems[_stemOf[i]]._samples
+                : _original._samples;
 
             float sum = 0f;
             for (int b = _binStart[i]; b < _binEnd[i]; b++) sum += spectrum[b];
             float level = sum / (_binEnd[i] - _binStart[i]) * _gain[i];
 
-            float h = Mathf.Min((level * _maxScale) + 2f, _radius);
+            float target = level * _maxScale;
+            float speed = target > _smooth[i] ? _attack : _release;
+            _smooth[i] = Mathf.Lerp(_smooth[i], target, 1f - Mathf.Exp(-speed * Time.deltaTime));
 
+            float h = Mathf.Min(_smooth[i] + 2f, _radius);
+
+            // pivot at the base, negative Y grows the bar toward the centre
             _sampleCube[i].transform.localScale = new Vector3(_widthX[i], -h, _depth);
-            //_sampleCube[i].transform.position = transform.position + _dir[i] * (_radius - h * 0.5f);
         }
     }
 }
