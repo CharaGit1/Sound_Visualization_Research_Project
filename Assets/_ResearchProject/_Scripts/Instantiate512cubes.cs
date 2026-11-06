@@ -29,6 +29,15 @@ public class Instantiate : MonoBehaviour
     public Color[] _stemColors = { Color.red, Color.cyan, Color.yellow, Color.magenta };
     public Color _singleColor = Color.white;
     public KeyCode _toggleKey = KeyCode.M;
+    public Gradient[] _stemGradients = new Gradient[4];
+    public Gradient _singleGradient;
+    public bool _useGradients = true;      // untick for flat stem colours
+    public bool _autoGradients = true;     // build gradients from the colours above (untick to use your own)
+
+    [Range(0f, 1f)] public float _lowDarken = 0.25f;
+    public bool _emissive = true;
+    [Range(0f, 10f)] public float _emissionIntensity = 2f;
+    float[] _freqT;
 
     int[] _binStart;
     int[] _binEnd;
@@ -68,6 +77,7 @@ public class Instantiate : MonoBehaviour
         _gain = new float[count];
         _stemOf = new int[count];
         _smooth = new float[count];
+        _freqT = new float[count];
 
         float binHz = (AudioSettings.outputSampleRate / 2f) / 512f;
         float dTheta = 2f * Mathf.PI / _columns;
@@ -86,6 +96,8 @@ public class Instantiate : MonoBehaviour
             // frequency band for that index (log scale)
             float t0 = j / (float)perStem;
             float t1 = (j + 1) / (float)perStem;
+            _freqT[i] = (t0 + t1) * 0.5f;   // 0 = lowest band of the quarter, 1 = highest
+
             float f0 = _minFreq * Mathf.Pow(_maxFreq / _minFreq, t0);
             float f1 = _minFreq * Mathf.Pow(_maxFreq / _minFreq, t1);
 
@@ -121,19 +133,72 @@ public class Instantiate : MonoBehaviour
             _widthX[i] = _radius * Mathf.Cos(elev) * dTheta * _fill;
         }
 
+        if (_autoGradients)
+        {
+            for (int k = 0; k < _stemGradients.Length; k++)
+                _stemGradients[k] = MakeGradient(_stemColors[k % _stemColors.Length]);
+            _singleGradient = MakeGradient(_singleColor);
+        }
+
         ApplyColors();
         ApplyAudio(false);
     }
 
+    // dark at the low end, the base colour in the middle, a lighter tint at the high end
+    Gradient MakeGradient(Color c)
+    {
+        Color low = c * _lowDarken; low.a = 1f;
+        Color high = Color.Lerp(c, Color.white, 0.1f);
+
+        var g = new Gradient();
+        g.SetKeys(
+            new[] { new GradientColorKey(low, 0f), new GradientColorKey(c, 0.5f), new GradientColorKey(high, 1f) },
+            new[] { new GradientAlphaKey(1f, 0f), new GradientAlphaKey(1f, 1f) });
+        return g;
+    }
+
+    [ContextMenu("Apply colours")]
     void ApplyColors()
     {
         for (int i = 0; i < _renderers.Length; i++)
         {
             if (_renderers[i] == null) continue;
-            Color c = _mode == VisMode.MultiStem
-                ? _stemColors[_stemOf[i] % _stemColors.Length]
-                : _singleColor;
-            _renderers[i].material.color = c;
+
+            Color c;
+            if (_mode == VisMode.MultiStem)
+            {
+                Gradient g = _stemGradients[_stemOf[i] % _stemGradients.Length];
+                c = (_useGradients && g != null)
+                    ? g.Evaluate(_freqT[i])
+                    : _stemColors[_stemOf[i] % _stemColors.Length];
+            }
+            else
+            {
+                c = (_useGradients && _singleGradient != null)
+                    ? _singleGradient.Evaluate(_freqT[i])
+                    : _singleColor;
+            }
+
+            Material m = _renderers[i].material;
+            m.color = c;
+
+            if (_emissive)
+            {
+                Color e = c * _emissionIntensity;
+                if (m.HasProperty("_EmissionColor"))          // Built-in Standard and URP Lit
+                {
+                    m.EnableKeyword("_EMISSION");
+                    m.SetColor("_EmissionColor", e);
+                }
+                else if (m.HasProperty("_EmissiveColor"))     // HDRP Lit
+                {
+                    m.SetColor("_EmissiveColor", e);
+                }
+            }
+            else if (m.HasProperty("_EmissionColor"))
+            {
+                m.SetColor("_EmissionColor", Color.black);
+            }
         }
         _appliedMode = _mode;
     }
