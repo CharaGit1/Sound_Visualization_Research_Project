@@ -37,6 +37,8 @@ public class Instantiate : MonoBehaviour
     [Header("Emission")]
     public bool _emissive = true;
     [Range(0f, 10f)] public float _emissionIntensity = 2f;
+    public float _glowMin = 0.3f;     // emission multiplier for a short bar
+    public float _glowMax = 3f;       // emission multiplier for a long bar
 
     [Header("Dust Emission")]
     public bool _dustEnabled = true;        // untick to turn the dust off
@@ -297,6 +299,12 @@ public class Instantiate : MonoBehaviour
             // signed speed in length units per second: negative = moving back down
             float vel = (_smooth[i] - prev) / Mathf.Max(Time.deltaTime, 0.0001f);
             float lost = hPrev - h;
+
+            if (_emissive)
+            {
+                float glow = Mathf.Lerp(_glowMin, _glowMax, Mathf.Clamp01(_smooth[i] / (_radius * 0.5f)));
+                _renderers[i].material.SetColor("_EmissionColor", _color[i] * glow);
+            }
 
             // dust only from the length lost while a real bar falls back
             if (_dustEnabled && _dust != null && vel < -_fallSpeedMin && prev > _dustMinLength && lost > 0f)
