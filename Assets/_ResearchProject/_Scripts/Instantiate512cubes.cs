@@ -22,7 +22,6 @@ public class Instantiate : MonoBehaviour
     public float _highBoost = 4f;
     public float _attack = 20f;    // how fast bars rise
     public float _release = 5f;    // how fast bars fall
-    float[] _smooth;
 
     [Header("Mode and colour")]
     public VisMode _mode = VisMode.MultiStem;
@@ -33,11 +32,28 @@ public class Instantiate : MonoBehaviour
     public Gradient _singleGradient;
     public bool _useGradients = true;      // untick for flat stem colours
     public bool _autoGradients = true;     // build gradients from the colours above (untick to use your own)
-
     [Range(0f, 1f)] public float _lowDarken = 0.25f;
+
+    [Header("Emission")]
     public bool _emissive = true;
     [Range(0f, 10f)] public float _emissionIntensity = 2f;
+
+    [Header("Dust Emission")]
+    public bool _dustEnabled = true;        // untick to turn the dust off
+    public ParticleSystem _dust;
+    public float _fallSpeedMin = 20f;       // length units per second; slower falls make no dust
+    public float _dustMinLength = 5f;       // bars shorter than this never shed
+    public float _dustPerUnit = 0.05f;      // particles per unit of length lost
+    public int _dustMaxPerBar = 3;          // cap per bar per frame
+    public float _dustLifetime = 1.2f;
+    public float _dustSize = 2f;
+    public float _dustSpeed = 6f;           // drift inward
+    public float _dustSpread = 2f;          // sideways scatter
+
+    float[] _smooth;
+    float[] _dustAcc;
     float[] _freqT;
+    Color[] _color;
 
     int[] _binStart;
     int[] _binEnd;
@@ -77,7 +93,9 @@ public class Instantiate : MonoBehaviour
         _gain = new float[count];
         _stemOf = new int[count];
         _smooth = new float[count];
+        _dustAcc = new float[count];
         _freqT = new float[count];
+        _color = new Color[count];
 
         float binHz = (AudioSettings.outputSampleRate / 2f) / 512f;
         float dTheta = 2f * Mathf.PI / _columns;
@@ -144,7 +162,7 @@ public class Instantiate : MonoBehaviour
         ApplyAudio(false);
     }
 
-    // dark at the low end, the base colour in the middle, a lighter tint at the high end
+    // dark at the low end, the base colour in the middle, a slight tint at the high end
     Gradient MakeGradient(Color c)
     {
         Color low = c * _lowDarken; low.a = 1f;
@@ -178,6 +196,8 @@ public class Instantiate : MonoBehaviour
                     ? _singleGradient.Evaluate(_freqT[i])
                     : _singleColor;
             }
+
+            _color[i] = c;
 
             Material m = _renderers[i].material;
             m.color = c;
@@ -223,6 +243,24 @@ public class Instantiate : MonoBehaviour
         }
     }
 
+    void EmitDust(int i, float h, float hPrev, int n)
+    {
+        for (int k = 0; k < n; k++)
+        {
+            // a point somewhere along the section the bar just lost
+            float along = Random.value;
+            float r = _radius - Mathf.Lerp(h, hPrev, along);
+
+            var ep = new ParticleSystem.EmitParams();
+            ep.position = transform.position + _dir[i] * r + Random.insideUnitSphere * (_widthX[i] * 0.25f);
+            ep.velocity = -_dir[i] * _dustSpeed + Random.insideUnitSphere * _dustSpread;
+            ep.startLifetime = _dustLifetime * Random.Range(0.7f, 1.2f);
+            ep.startSize = _dustSize * Random.Range(0.6f, 1.2f);
+            ep.startColor = _color[i];
+            _dust.Emit(ep, 1);
+        }
+    }
+
     void Update()
     {
         if (Input.GetKeyDown(_toggleKey))
@@ -234,6 +272,10 @@ public class Instantiate : MonoBehaviour
             ApplyColors();
         }
 
+        // when the dust is switched off, wipe whatever is still in the air
+        if (!_dustEnabled && _dust != null && _dust.particleCount > 0)
+            _dust.Clear();
+
         for (int i = 0; i < _sampleCube.Length; i++)
         {
             float[] spectrum = _mode == VisMode.MultiStem
@@ -244,11 +286,31 @@ public class Instantiate : MonoBehaviour
             for (int b = _binStart[i]; b < _binEnd[i]; b++) sum += spectrum[b];
             float level = sum / (_binEnd[i] - _binStart[i]) * _gain[i];
 
+            float prev = _smooth[i];
             float target = level * _maxScale;
             float speed = target > _smooth[i] ? _attack : _release;
             _smooth[i] = Mathf.Lerp(_smooth[i], target, 1f - Mathf.Exp(-speed * Time.deltaTime));
 
             float h = Mathf.Min(_smooth[i] + 2f, _radius);
+            float hPrev = Mathf.Min(prev + 2f, _radius);
+
+            // signed speed in length units per second: negative = moving back down
+            float vel = (_smooth[i] - prev) / Mathf.Max(Time.deltaTime, 0.0001f);
+            float lost = hPrev - h;
+
+            // dust only from the length lost while a real bar falls back
+            if (_dustEnabled && _dust != null && vel < -_fallSpeedMin && prev > _dustMinLength && lost > 0f)
+            {
+                _dustAcc[i] += lost * _dustPerUnit;
+                int whole = Mathf.FloorToInt(_dustAcc[i]);
+                _dustAcc[i] -= whole;
+                int n = Mathf.Min(whole, _dustMaxPerBar);
+                if (n > 0) EmitDust(i, h, hPrev, n);
+            }
+            else
+            {
+                _dustAcc[i] = 0f;
+            }
 
             // pivot at the base, negative Y grows the bar toward the centre
             _sampleCube[i].transform.localScale = new Vector3(_widthX[i], -h, _depth);
