@@ -2394,6 +2394,8 @@ MonoBehaviour:
   _highBoost: 2
   _attack: 4
   _release: 9
+  _flipFrequency: 0
+  _flipKey: 102
   _mode: 0
   _stemColors:
   - {r: 0.9607843, g: 0.7176471, b: 0, a: 1}
@@ -2554,8 +2556,8 @@ MonoBehaviour:
   _lowDarken: 0
   _emissive: 1
   _emissionIntensity: 8.34
-  _glowMin: 0.3
-  _glowMax: 7
+  _glowMin: 0.1
+  _glowMax: 50
   _dustEnabled: 1
   _dust: {fileID: 1233376757}
   _fallSpeedMin: 5

@@ -23,6 +23,10 @@ public class Instantiate : MonoBehaviour
     public float _attack = 20f;    // how fast bars rise
     public float _release = 5f;    // how fast bars fall
 
+    [Header("Frequency layout")]
+    public bool _flipFrequency = false;   // false: low at the rim, high at the top. true: reversed
+    public KeyCode _flipKey = KeyCode.F;
+
     [Header("Mode and colour")]
     public VisMode _mode = VisMode.MultiStem;
     public Color[] _stemColors = { Color.red, Color.cyan, Color.yellow, Color.magenta };
@@ -71,6 +75,7 @@ public class Instantiate : MonoBehaviour
     AudioSource _origSource;
     AudioSource[] _stemSources;
     VisMode _appliedMode;
+    bool _appliedFlip;
 
     void Start()
     {
@@ -84,7 +89,6 @@ public class Instantiate : MonoBehaviour
 
         int count = _rows * _columns;
         int colsPerStem = _columns / 4;
-        int perStem = _rows * colsPerStem;
 
         _sampleCube = new GameObject[count];
         _renderers = new Renderer[count];
@@ -99,7 +103,6 @@ public class Instantiate : MonoBehaviour
         _freqT = new float[count];
         _color = new Color[count];
 
-        float binHz = (AudioSettings.outputSampleRate / 2f) / 512f;
         float dTheta = 2f * Mathf.PI / _columns;
         float dElev = (Mathf.PI / 2f) / _rows;
         _depth = _radius * dElev * _fill;
@@ -109,22 +112,8 @@ public class Instantiate : MonoBehaviour
             int row = i / _columns;
             int col = i % _columns;
 
-            // which quarter, and the cube's index inside that quarter
-            int stem = Mathf.Min(col / colsPerStem, 3);
-            int j = row * colsPerStem + (col % colsPerStem);
-
-            // frequency band for that index (log scale)
-            float t0 = j / (float)perStem;
-            float t1 = (j + 1) / (float)perStem;
-            _freqT[i] = (t0 + t1) * 0.5f;   // 0 = lowest band of the quarter, 1 = highest
-
-            float f0 = _minFreq * Mathf.Pow(_maxFreq / _minFreq, t0);
-            float f1 = _minFreq * Mathf.Pow(_maxFreq / _minFreq, t1);
-
-            _stemOf[i] = stem;
-            _binStart[i] = Mathf.Clamp(Mathf.FloorToInt(f0 / binHz), 0, 511);
-            _binEnd[i] = Mathf.Clamp(Mathf.CeilToInt(f1 / binHz), _binStart[i] + 1, 512);
-            _gain[i] = Mathf.Lerp(1f, _highBoost, t0);
+            // which quarter the cube belongs to
+            _stemOf[i] = Mathf.Min(col / colsPerStem, 3);
 
             // dome position
             float elev = (row + 0.5f) * dElev;     // 0 = rim, 90° = top
@@ -153,6 +142,10 @@ public class Instantiate : MonoBehaviour
             _widthX[i] = _radius * Mathf.Cos(elev) * dTheta * _fill;
         }
 
+        // frequency band of every cube (depends on the flip setting)
+        ComputeBands();
+        _appliedFlip = _flipFrequency;
+
         if (_autoGradients)
         {
             for (int k = 0; k < _stemGradients.Length; k++)
@@ -162,6 +155,34 @@ public class Instantiate : MonoBehaviour
 
         ApplyColors();
         ApplyAudio(false);
+    }
+
+    // which frequency range each cube listens to; flipped puts low frequencies at the top
+    void ComputeBands()
+    {
+        int colsPerStem = _columns / 4;
+        int perStem = _rows * colsPerStem;
+        float binHz = (AudioSettings.outputSampleRate / 2f) / 512f;
+
+        for (int i = 0; i < _rows * _columns; i++)
+        {
+            int row = i / _columns;
+            int col = i % _columns;
+
+            int r = _flipFrequency ? (_rows - 1 - row) : row;
+            int j = r * colsPerStem + (col % colsPerStem);
+
+            float t0 = j / (float)perStem;
+            float t1 = (j + 1) / (float)perStem;
+            _freqT[i] = (t0 + t1) * 0.5f;   // 0 = lowest band of the quarter, 1 = highest
+
+            float f0 = _minFreq * Mathf.Pow(_maxFreq / _minFreq, t0);
+            float f1 = _minFreq * Mathf.Pow(_maxFreq / _minFreq, t1);
+
+            _binStart[i] = Mathf.Clamp(Mathf.FloorToInt(f0 / binHz), 0, 511);
+            _binEnd[i] = Mathf.Clamp(Mathf.CeilToInt(f1 / binHz), _binStart[i] + 1, 512);
+            _gain[i] = Mathf.Lerp(1f, _highBoost, t0);
+        }
     }
 
     // dark at the low end, the base colour in the middle, a slight tint at the high end
@@ -267,6 +288,16 @@ public class Instantiate : MonoBehaviour
     {
         if (Input.GetKeyDown(_toggleKey))
             _mode = _mode == VisMode.MultiStem ? VisMode.SingleMix : VisMode.MultiStem;
+
+        if (Input.GetKeyDown(_flipKey))
+            _flipFrequency = !_flipFrequency;
+
+        if (_flipFrequency != _appliedFlip)
+        {
+            _appliedFlip = _flipFrequency;
+            ComputeBands();
+            ApplyColors();
+        }
 
         if (_mode != _appliedMode)
         {
