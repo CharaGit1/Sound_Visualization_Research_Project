@@ -46,6 +46,7 @@ public class Instantiate : MonoBehaviour
 
     [Header("Dust Emission")]
     public bool _dustEnabled = true;        // untick to turn the dust off
+    public KeyCode _dustKey = KeyCode.P;
     public ParticleSystem _dust;
     public float _fallSpeedMin = 20f;       // length units per second; slower falls make no dust
     public float _dustMinLength = 5f;       // bars shorter than this never shed
@@ -286,6 +287,8 @@ public class Instantiate : MonoBehaviour
 
     void Update()
     {
+        if (Input.GetKeyDown(_dustKey)) _dustEnabled = !_dustEnabled;
+
         if (Input.GetKeyDown(_toggleKey))
             _mode = _mode == VisMode.MultiStem ? VisMode.SingleMix : VisMode.MultiStem;
 
